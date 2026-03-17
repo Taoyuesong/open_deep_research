@@ -68,6 +68,17 @@ Open Deep Research supports a wide range of LLM providers via the [init_chat_mod
 - **Compression** (default: `openai:gpt-4.1`): Compresses research findings
 - **Final Report Model** (default: `openai:gpt-4.1`): Write the final report
 
+Open Deep Research also supports OpenAI-compatible endpoints such as SiliconFlow. To use SiliconFlow, set `SILICONFLOW_API_KEY` in your environment and configure model fields with the `siliconflow:` prefix, for example:
+
+```text
+summarization_model=siliconflow:Qwen/Qwen3-8B
+research_model=siliconflow:Qwen/Qwen3-32B
+compression_model=siliconflow:Qwen/Qwen3-14B
+final_report_model=siliconflow:Qwen/Qwen3-32B
+```
+
+The `SILICONFLOW_BASE_URL` defaults to `https://api.siliconflow.cn/v1` and can be overridden if needed.
+
 > Note: the selected model will need to support [structured outputs](https://python.langchain.com/docs/integrations/chat/) and [tool calling](https://python.langchain.com/docs/how_to/tool_calling/).
 
 > Note: For OpenRouter: Follow [this guide](https://github.com/langchain-ai/open_deep_research/issues/75#issuecomment-2811472408) and for local models via Ollama  see [setup instructions](https://github.com/langchain-ai/open_deep_research/issues/65#issuecomment-2743586318).
@@ -75,6 +86,8 @@ Open Deep Research supports a wide range of LLM providers via the [init_chat_mod
 #### Search API :mag:
 
 Open Deep Research supports a wide range of search tools. By default it uses the [Tavily](https://www.tavily.com/) search API. Has full MCP compatibility and work native web search for Anthropic and OpenAI. See the `search_api` and `mcp_config` fields in the [configuration.py](https://github.com/langchain-ai/open_deep_research/blob/main/src/open_deep_research/configuration.py) file for more details. This can be accessed via the LangGraph Studio UI. 
+
+If you are using SiliconFlow models, prefer `search_api=tavily` or MCP tools. The `openai` and `anthropic` search API options rely on those providers' native web search features rather than generic OpenAI-compatible chat completions.
 
 #### Other 
 

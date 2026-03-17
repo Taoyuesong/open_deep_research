@@ -25,6 +25,7 @@ from langchain_core.tools import (
     tool,
 )
 from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain_openai import ChatOpenAI
 from langgraph.config import get_store
 from mcp import McpError
 from tavily import AsyncTavilyClient
@@ -32,6 +33,8 @@ from tavily import AsyncTavilyClient
 from open_deep_research.configuration import Configuration, SearchAPI
 from open_deep_research.prompts import summarize_webpage_prompt
 from open_deep_research.state import ResearchComplete, Summary
+
+SILICONFLOW_DEFAULT_BASE_URL = "https://api.siliconflow.cn/v1"
 
 ##########################
 # Tavily Search Tool Utils
@@ -82,12 +85,11 @@ async def tavily_search(
     max_char_to_include = configurable.max_content_length
     
     # Initialize summarization model with retry logic
-    model_api_key = get_api_key_for_model(configurable.summarization_model, config)
-    summarization_model = init_chat_model(
-        model=configurable.summarization_model,
-        max_tokens=configurable.summarization_model_max_tokens,
-        api_key=model_api_key,
-        tags=["langsmith:nostream"]
+    summarization_model = build_chat_model(
+        configurable.summarization_model,
+        configurable.summarization_model_max_tokens,
+        config,
+        tags=["langsmith:nostream"],
     ).with_structured_output(Summary).with_retry(
         stop_after_attempt=configurable.max_structured_output_retries
     )
@@ -678,7 +680,7 @@ def is_token_limit_exceeded(exception: Exception, model_name: str = None) -> boo
     provider = None
     if model_name:
         model_str = str(model_name).lower()
-        if model_str.startswith('openai:'):
+        if model_str.startswith('openai:') or model_str.startswith('siliconflow:'):
             provider = 'openai'
         elif model_str.startswith('anthropic:'):
             provider = 'anthropic'
@@ -889,6 +891,70 @@ def get_config_value(value):
     else:
         return value.value
 
+
+def parse_model_identifier(model_name: str) -> tuple[str, str]:
+    """Split model identifier into provider and provider-specific model name."""
+    if ":" not in model_name:
+        return "", model_name
+
+    provider, provider_model_name = model_name.split(":", 1)
+    return provider.lower(), provider_model_name
+
+
+def get_base_url_for_model(model_name: str, config: RunnableConfig) -> Optional[str]:
+    """Get base URL override for OpenAI-compatible providers."""
+    provider, _ = parse_model_identifier(model_name)
+    configurable = config.get("configurable", {}) if config else {}
+    base_urls = configurable.get("baseUrls", {})
+
+    if provider == "siliconflow":
+        return (
+            base_urls.get("SILICONFLOW_BASE_URL")
+            or configurable.get("siliconflow_base_url")
+            or os.getenv("SILICONFLOW_BASE_URL")
+            or SILICONFLOW_DEFAULT_BASE_URL
+        )
+
+    if provider == "openai":
+        return (
+            base_urls.get("OPENAI_BASE_URL")
+            or configurable.get("openai_base_url")
+            or os.getenv("OPENAI_BASE_URL")
+        )
+
+    return None
+
+
+def build_chat_model(
+    model_name: str,
+    max_tokens: int,
+    config: RunnableConfig,
+    *,
+    tags: Optional[list[str]] = None,
+) -> BaseChatModel:
+    """Build a chat model instance with provider-specific settings."""
+    provider, provider_model_name = parse_model_identifier(model_name)
+    model_tags = tags or []
+    api_key = get_api_key_for_model(model_name, config)
+    base_url = get_base_url_for_model(model_name, config)
+
+    if provider == "siliconflow":
+        return ChatOpenAI(
+            model=provider_model_name,
+            api_key=api_key,
+            base_url=base_url,
+            max_tokens=max_tokens,
+            tags=model_tags,
+        )
+
+    return init_chat_model(
+        model=model_name,
+        max_tokens=max_tokens,
+        api_key=api_key,
+        base_url=base_url,
+        tags=model_tags,
+    )
+
 def get_api_key_for_model(model_name: str, config: RunnableConfig):
     """Get API key for a specific model from environment or config."""
     should_get_from_config = os.getenv("GET_API_KEYS_FROM_CONFIG", "false")
@@ -899,6 +965,8 @@ def get_api_key_for_model(model_name: str, config: RunnableConfig):
             return None
         if model_name.startswith("openai:"):
             return api_keys.get("OPENAI_API_KEY")
+        elif model_name.startswith("siliconflow:"):
+            return api_keys.get("SILICONFLOW_API_KEY")
         elif model_name.startswith("anthropic:"):
             return api_keys.get("ANTHROPIC_API_KEY")
         elif model_name.startswith("google"):
@@ -907,6 +975,8 @@ def get_api_key_for_model(model_name: str, config: RunnableConfig):
     else:
         if model_name.startswith("openai:"): 
             return os.getenv("OPENAI_API_KEY")
+        elif model_name.startswith("siliconflow:"):
+            return os.getenv("SILICONFLOW_API_KEY")
         elif model_name.startswith("anthropic:"):
             return os.getenv("ANTHROPIC_API_KEY")
         elif model_name.startswith("google"):
